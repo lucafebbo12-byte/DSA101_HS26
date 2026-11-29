@@ -1,5 +1,6 @@
 import numpy as np
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 
 from ipycanvas import Canvas, hold_canvas
@@ -35,6 +36,10 @@ nitric_oxide = Molecule(
 class Sphere:
     """A class to represent a sphere in a 2D space."""
 
+    # counters shared by all spheres, reset by each new Simulation
+    collisions = 0
+    reactions = 0
+
     def __init__(self, x, y, vx, vy, radius, color: Color, mass=None, gravity=0.001):
         """Initialize the sphere with position, velocity, radius, color, mass, and gravity."""
         self.x = x
@@ -62,6 +67,7 @@ class Sphere:
         dy = self.y - other.y
         distance = np.sqrt(dx**2 + dy**2)
         if distance < self.radius + other.radius:
+            Sphere.collisions += 1
             # Calculate new velocities based on conservation of momentum and kinetic energy
             nx = dx / distance
             ny = dy / distance
@@ -124,7 +130,7 @@ class ChemicalSphere(Sphere):
         dy = self.y - other.y
         distance = np.sqrt(dx**2 + dy**2)
         if distance < self.radius + other.radius:
-
+            Sphere.reactions += 1
             self.atom = nitric_oxide
             self.x = (self.x + other.x) / 2
             self.y = (self.y + other.y) / 2
@@ -182,6 +188,9 @@ class Simulation:
         self.canvas = canvas(width=width, height=height)
         self.spheres = self.create_spheres(num_spheres)
         self.walls = self.create_side_walls()
+        Sphere.collisions = 0
+        Sphere.reactions = 0
+        self.history = defaultdict(list)
 
     def create_spheres(self, num_spheres):
         spheres = []
@@ -234,8 +243,44 @@ class Simulation:
             for wall in self.walls:
                 self.canvas.stroke_line(wall.x1, wall.y1, wall.x2, wall.y2)
 
-    def run(self):
-        while True:
+    def record(self):
+        """Store the current temperature, collisions, reactions and amount of product."""
+        # 2D gas with kb = 1: mean kinetic energy per particle = kb * T
+        kinetic = [0.5 * sp.mass * (sp.vx**2 + sp.vy**2) for sp in self.spheres]
+        self.history["temperature"].append(np.mean(kinetic))
+        self.history["collisions"].append(Sphere.collisions)
+        self.history["reactions"].append(Sphere.reactions)
+        self.history["product"].append(sum(sp.atom == nitric_oxide for sp in self.spheres))
+
+    def plot(self, fig):
+        """Draw the recorded values as four small live charts."""
+        fig.clear()
+        labels = {
+            "temperature": "Temperature",
+            "collisions": "Collisions (total)",
+            "reactions": "Reactions (total)",
+            "product": "Amount of NO",
+        }
+        for i, (key, label) in enumerate(labels.items()):
+            ax = fig.add_subplot(2, 2, i + 1)
+            ax.plot(self.history[key], color=nitric_oxide.color.outline if key == "product" else "#0d47a1")
+            ax.set_title(label, fontsize=9)
+            ax.tick_params(labelsize=7)
+        fig.supxlabel("Simulation step", fontsize=8)
+        fig.tight_layout()
+        fig.canvas.draw()
+
+    def run(self, fig=None, steps=None, plot_every=20):
+        """Run the simulation; with a matplotlib figure, live charts are updated every `plot_every` steps.
+
+        steps=None runs forever (stop with the stop button), a number stops after that many steps.
+        """
+        step = 0
+        while steps is None or step < steps:
             self.update()
             self.draw()
+            self.record()
+            if fig is not None and step % plot_every == 0:
+                self.plot(fig)
+            step += 1
             time.sleep(0.002)

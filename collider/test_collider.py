@@ -63,3 +63,24 @@ def test_simulation():
 
     # at least one reaction should have occurred
     assert any([sphere.atom == nitric_oxide for sphere in sim.spheres])
+
+
+def test_live_chart_counters():
+    np.random.seed(0)
+
+    class MockCanvas:
+        def __init__(self, width, height):
+            self.width = width
+            self.height = height
+
+    sim = Simulation(MockCanvas, 500, 500, 20, temperature=1000)
+    for _ in range(1000):
+        sim.update()
+        sim.record()
+
+    # one value per step for every chart
+    assert all(len(v) == 1000 for v in sim.history.values())
+    # totals can only grow, and every reaction made one NO
+    assert sim.history["collisions"][-1] >= sim.history["collisions"][0]
+    assert sim.history["reactions"][-1] == sim.history["product"][-1] > 0
+    assert sim.history["temperature"][-1] > 0
